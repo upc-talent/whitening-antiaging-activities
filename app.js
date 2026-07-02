@@ -1,7 +1,8 @@
 const SHEET_ID = '1irN38wolUO67lABkQtlZB7Hpl-WHKa-OFmwuN6cBQyI';
+const PERFECT_MATCH_SHEET_ID = '1YoZhdV7TOGwIiYtY9ioZpUWULdbA6kOdcXWea4O6yrc';
 
-async function fetchSheetData(sheetName) {
-    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(sheetName)}`;
+async function fetchSheetData(sheetName, customSheetId = SHEET_ID) {
+    const url = `https://docs.google.com/spreadsheets/d/${customSheetId}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(sheetName)}`;
     try {
         const response = await fetch(url);
         const text = await response.text();
@@ -184,6 +185,144 @@ async function initDashboard(sheetName) {
     document.querySelector('.table-container').classList.remove('hidden');
 }
 
+// -- Perfect Match Dashboard Logic --
+let pmResultsData = [];
+let pmItemLogData = [];
+
+async function initPerfectMatchDashboard() {
+    const loader = document.getElementById('loader');
+    const scoresBody = document.getElementById('pm-scores-body');
+    const errorsBody = document.getElementById('pm-errors-body');
+    
+    if (!scoresBody || !errorsBody) return;
+
+    // We fetch two sheets for Perfect Match
+    const [resultsTable, itemLogTable] = await Promise.all([
+        fetchSheetData('Results -Activity 3 - Perfect Match', PERFECT_MATCH_SHEET_ID),
+        fetchSheetData('ItemLog -Activity 3 - Perfect Match', PERFECT_MATCH_SHEET_ID)
+    ]);
+
+    if (!resultsTable || !itemLogTable) {
+        scoresBody.innerHTML = '<tr><td colspan="3">Error loading data</td></tr>';
+        errorsBody.innerHTML = '<tr><td colspan="5">Error loading data</td></tr>';
+        loader.classList.add('hidden');
+        return;
+    }
+
+    // Parse Data
+    pmResultsData = resultsTable.rows.map(row => ({
+        teamNum: row.c[1] ? row.c[1].v : null,
+        caseId: row.c[2] ? row.c[2].v : null,
+        score: row.c[4] ? row.c[4].v : (row.c[3] ? row.c[3].v : 0)
+    })).filter(r => r.teamNum && r.teamNum.toString().toLowerCase().includes('team'));
+
+    pmItemLogData = itemLogTable.rows.map(row => {
+        const isCorrect = row.c[7] ? row.c[7].v : true;
+        return {
+            teamNum: row.c[1] ? row.c[1].v : null,
+            caseId: row.c[2] ? row.c[2].v : 'Unknown',
+            accessibilityName: row.c[3] ? row.c[3].v : null,
+            productName: row.c[4] ? row.c[4].v : 'Unknown',
+            placedZone: row.c[5] ? row.c[5].v : 'Unknown',
+            correctZone: row.c[6] ? row.c[6].v : 'Unknown',
+            isWrong: (isCorrect === false || isCorrect === 'FALSE' || isCorrect === 'false')
+        };
+    }).filter(r => r.teamNum && r.teamNum.toString().toLowerCase().includes('team') && r.isWrong);
+
+    // Trim trailing spaces to avoid confusing UI like "Yellow " vs "Yellow"
+    pmItemLogData.forEach(r => {
+        if (typeof r.placedZone === 'string') r.placedZone = r.placedZone.trim();
+        if (typeof r.correctZone === 'string') r.correctZone = r.correctZone.trim();
+    });
+
+    // Populate Filters
+    populateFilters();
+
+    // Render UI initially
+    renderPerfectMatchUI();
+
+    // Setup event listeners for filters
+    document.getElementById('pm-team-filter').addEventListener('change', renderPerfectMatchUI);
+
+    loader.classList.add('hidden');
+    document.getElementById('pm-filters').classList.remove('hidden');
+    document.getElementById('pm-dashboard-grid').classList.remove('hidden');
+    document.getElementById('pm-errors-grid').classList.remove('hidden');
+    
+    // Unhide the table container specifically since loadData hides all .table-container elements
+    const errorTableContainer = document.querySelector('#pm-errors-grid .table-container');
+    if (errorTableContainer) errorTableContainer.classList.remove('hidden');
+}
+
+function populateFilters() {
+    const teamFilter = document.getElementById('pm-team-filter');
+    const uniqueTeams = [...new Set(pmResultsData.map(r => r.teamNum))].sort();
+
+    // Reset keeping "All"
+    teamFilter.innerHTML = '<option value="all">All Teams</option>';
+    uniqueTeams.forEach(t => teamFilter.innerHTML += `<option value="${t}">${t}</option>`);
+}
+
+function renderPerfectMatchUI() {
+    const selectedTeam = document.getElementById('pm-team-filter').value;
+
+    // Filter Data
+    const filteredResults = pmResultsData.filter(r => 
+        (selectedTeam === 'all' || r.teamNum === selectedTeam)
+    );
+
+    const filteredErrors = pmItemLogData.filter(r => 
+        (selectedTeam === 'all' || r.teamNum === selectedTeam)
+    );
+
+    // Update Tables
+    const scoresBody = document.getElementById('pm-scores-body');
+    const errorsBody = document.getElementById('pm-errors-body');
+    scoresBody.innerHTML = '';
+    errorsBody.innerHTML = '';
+
+    if (filteredResults.length === 0) {
+        scoresBody.innerHTML = '<div style="text-align:center; color: var(--text-muted); padding: 10px;">No scores found</div>';
+    } else {
+        filteredResults.forEach(r => {
+            scoresBody.innerHTML += `
+                <div class="podium-small-item">
+                    <strong style="text-transform: uppercase;">${r.teamNum}</strong>
+                    <span>Score: <strong>${r.score}</strong> | Case: ${r.caseId}</span>
+                </div>
+            `;
+        });
+    }
+
+    if (filteredErrors.length === 0) {
+        errorsBody.innerHTML = '<tr><td colspan="5" style="text-align:center;">No incorrect placements found! 🎉</td></tr>';
+    } else {
+        filteredErrors.forEach(r => {
+            const escapedName = r.productName.replace(/'/g, "\\'");
+            errorsBody.innerHTML += `
+                <tr>
+                    <td>${r.teamNum}</td>
+                    <td>${r.caseId}</td>
+                    <td><a href="#" style="color:var(--text-main); text-decoration:underline;" onclick="openProductModal('${r.accessibilityName}', '${escapedName}'); return false;">${r.productName}</a></td>
+                    <td style="color: #ff6b6b; font-weight: bold; text-transform: capitalize;">${r.placedZone}</td>
+                    <td style="color: #51cf66; font-weight: bold; text-transform: capitalize;">${r.correctZone}</td>
+                </tr>`;
+        });
+    }
+}
+
+// Modal Functions
+function openProductModal(accessibilityName, productName) {
+    if (!accessibilityName) return;
+    document.getElementById('modal-product-name').textContent = productName;
+    document.getElementById('modal-product-img').src = `activity3-img/${accessibilityName}.png`;
+    document.getElementById('product-modal').classList.remove('hidden');
+}
+
+function closeProductModal() {
+    document.getElementById('product-modal').classList.add('hidden');
+}
+
 // Initialization
 document.addEventListener('DOMContentLoaded', () => {
     const refreshBtn = document.getElementById('refresh-btn');
@@ -207,12 +346,20 @@ document.addEventListener('DOMContentLoaded', () => {
         const tableContainer = document.querySelector('.table-container');
         if (tableContainer) tableContainer.classList.add('hidden');
 
+        const pmScoresBody = document.getElementById('pm-scores-body');
+        if (pmScoresBody) {
+            pmScoresBody.innerHTML = '';
+            document.getElementById('pm-errors-body').innerHTML = '';
+            document.getElementById('pm-dashboard-grid').classList.add('hidden');
+            document.getElementById('pm-errors-grid').classList.add('hidden');
+        }
+
         if (document.getElementById('podium-container')) {
             initLeaderboard();
+        } else if (pmScoresBody) {
+            initPerfectMatchDashboard();
         } else if (document.getElementById('data-table-body')) {
-            const isPerfectMatch = window.location.pathname.includes('PerfectMatch');
-            const sheetToFetch = 'Activity 1 - Articulate';
-            initDashboard(sheetToFetch);
+            initDashboard('Activity 1 - Articulate');
         }
     }
 
