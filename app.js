@@ -75,6 +75,8 @@ async function initLeaderboard() {
 
     loader.classList.add('hidden');
     
+    const ordinals = ['', '1st Place', '2nd Place', '3rd Place', '4th Place'];
+
     renderOrder.forEach((team, index) => {
         const item = document.createElement('div');
         item.className = `podium-item rank-${team.rank}`;
@@ -84,9 +86,11 @@ async function initLeaderboard() {
                 <div class="team-name">${team.name.toUpperCase()}</div>
                 <div class="team-score">${team.points} pts</div>
             </div>
-            <div class="team-avatar">${team.name.replace(/[^0-9]/g, '') || team.name.charAt(0).toUpperCase()}</div>
+            <div class="team-avatar">
+                <img src="pharmacist.png" alt="Pharmacist" class="avatar-icon">
+            </div>
             <div class="podium-bar">
-                <span>${team.rank}</span>
+                <span>${ordinals[team.rank]}</span>
             </div>
         `;
         container.appendChild(item);
